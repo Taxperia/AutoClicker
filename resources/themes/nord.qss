@@ -1,0 +1,161 @@
+/* ---- Modern Nord Theme (soft) ----
+   Accent: #88C0D0
+*/
+
+QWidget {
+  background: #2E3440;
+  color: #D8DEE9;
+  font-family: "Segoe UI", "Roboto", Arial;
+  font-size: 13px;
+}
+
+#mainTabs::pane {
+  border: none;
+  background: transparent;
+  margin-top: 4px;
+}
+
+QTabBar::tab {
+  background: #3B4252;
+  color: #D8DEE9;
+  padding: 6px 16px;
+  border: 1px solid #434C5E;
+  border-radius: 8px;
+  margin-right: 6px;
+  margin-top: 2px;
+}
+
+QTabBar::tab:selected {
+  background: #434C5E;
+  border: 1px solid #4C566A;
+  color: #ECEFF4;
+  font-weight: 600;
+}
+
+QTabBar::tab:hover:!selected {
+  background: #404856;
+}
+
+QPushButton {
+  background: #3B4252;
+  border: 1px solid #4C566A;
+  border-radius: 6px;
+  padding: 6px 14px;
+  color: #E5E9F0;
+}
+
+QPushButton:hover {
+  background: #434C5E;
+}
+
+QPushButton:pressed {
+  background: #353C4A;
+}
+
+QPushButton:disabled {
+  background: #353C4A;
+  color: #7B8390;
+  border: 1px solid #434C5E;
+}
+
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTextEdit, QTableWidget, QListWidget {
+  background: #3B4252;
+  border: 1px solid #4C566A;
+  border-radius: 6px;
+  padding: 4px 6px;
+  selection-background-color: #88C0D0;
+  selection-color: #2E3440;
+}
+
+QHeaderView::section {
+  background: #434C5E;
+  color: #E5E9F0;
+  border: none;
+  padding: 6px;
+}
+
+QGroupBox {
+  border: 1px solid #434C5E;
+  border-radius: 10px;
+  margin-top: 16px;
+  padding-top: 12px;
+  background: #3B4252;
+}
+
+QGroupBox::title {
+  subcontrol-origin: margin;
+  left: 12px;
+  padding: 2px 8px;
+  background: #3B4252;
+  border-radius: 6px;
+  color: #E5E9F0;
+  font-weight: 600;
+}
+
+QCheckBox::indicator {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid #4C566A;
+  background: #2E3440;
+}
+
+QCheckBox::indicator:hover {
+  border-color: #88C0D0;
+}
+
+QCheckBox::indicator:checked {
+  background: #88C0D0;
+  border: 1px solid #88C0D0;
+}
+
+QMenuBar {
+  background: #2E3440;
+  border: none;
+}
+
+QMenuBar::item {
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+
+QMenuBar::item:selected {
+  background: #3B4252;
+}
+
+QMenu {
+  background: #3B4252;
+  border: 1px solid #4C566A;
+  padding: 6px;
+  border-radius: 8px;
+}
+
+QMenu::item {
+  padding: 6px 18px;
+  border-radius: 6px;
+}
+
+QMenu::item:selected {
+  background: #4C566A;
+}
+
+#overlayContainer {
+  background: rgba(59,66,82,0.92);
+  border: 1px solid #4C566A;
+  border-radius: 14px;
+}
+
+QStatusBar {
+  background: #2E3440;
+  border: none;
+}
+
+QToolTip {
+  background: #88C0D0;
+  color: #2E3440;
+  border: none;
+  padding: 6px;
+  border-radius: 6px;
+  font-weight: 600;
+}
