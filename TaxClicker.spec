@@ -6,7 +6,6 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[
-        ('assets', 'assets'), 
         ('ui', 'ui'),
         ('resources', 'resources'),
         ('imagelogo.ico', '.'),
