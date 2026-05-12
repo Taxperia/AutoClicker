@@ -38,10 +38,14 @@ def resource_path(relative_path):
 
 
 def load_app_icon() -> QtGui.QIcon:
-    icon_path = resource_path("imagelogo.ico")
+    icon_path = app_icon_path()
     if os.path.exists(icon_path):
         return QtGui.QIcon(icon_path)
     return QtGui.QIcon()
+
+
+def app_icon_path() -> str:
+    return resource_path("imagelogo.ico")
 
 
 def set_windows_app_user_model_id(app_id: str):
@@ -49,6 +53,33 @@ def set_windows_app_user_model_id(app_id: str):
         return
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
+
+
+def apply_windows_window_icon(window: QtWidgets.QWidget, icon_path: str):
+    if sys.platform != "win32" or not icon_path or not os.path.exists(icon_path):
+        return
+    try:
+        hwnd = int(window.winId())
+        user32 = ctypes.windll.user32
+        load_image = user32.LoadImageW
+        load_image.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        load_image.restype = ctypes.c_void_p
+        send_message = user32.SendMessageW
+        send_message.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+        send_message.restype = ctypes.c_void_p
+        LR_LOADFROMFILE = 0x00000010
+        IMAGE_ICON = 1
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        small_icon = load_image(None, icon_path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+        big_icon = load_image(None, icon_path, IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+        if small_icon:
+            send_message(ctypes.c_void_p(hwnd), WM_SETICON, ICON_SMALL, ctypes.c_void_p(small_icon))
+        if big_icon:
+            send_message(ctypes.c_void_p(hwnd), WM_SETICON, ICON_BIG, ctypes.c_void_p(big_icon))
     except Exception:
         pass
 
@@ -244,6 +275,9 @@ class AnimatedButton(QtWidgets.QPushButton):
         self._anim_p.setDuration(90)
         self._anim_p.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.setAutoDefault(False)
+        self.setDefault(False)
         self.setMinimumHeight(30)
         self.setProperty("animatedBtn", True)
 
@@ -453,6 +487,11 @@ class SettingsDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self.tabs)
         layout.addWidget(buttons)
+        for button in self.findChildren(QtWidgets.QAbstractButton):
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            if isinstance(button, QtWidgets.QPushButton):
+                button.setAutoDefault(False)
+                button.setDefault(False)
 
     # ---- Helpers
     def _hbox(self, *ws):
@@ -481,6 +520,9 @@ class SettingsDialog(QtWidgets.QDialog):
         self.overlay_chk = QtWidgets.QCheckBox(self.i18n.t("settings.overlay_show"))
         self.overlay_chk.setChecked(bool(s.get("show_overlay", True)))
 
+        self.ignore_mouse_chk = QtWidgets.QCheckBox(self.i18n.t("settings.ignore_mouse_recording"))
+        self.ignore_mouse_chk.setChecked(not bool(s.get("record_mouse", True)))
+
         # Tuş Atama referanslarını sakla
         self._rec_bind_refs = {}
         
@@ -500,6 +542,7 @@ class SettingsDialog(QtWidgets.QDialog):
         add_hk("hk_play", "settings.hk_play")
         add_hk("hk_panic", "settings.hk_panic")
         f.addRow(self.i18n.t("settings.overlay_show"), self.overlay_chk)
+        f.addRow("", self.ignore_mouse_chk)
         return w
 
     def _tab_appearance(self):
@@ -586,6 +629,7 @@ class SettingsDialog(QtWidgets.QDialog):
         rc = self.settings.data.get("recorder", {})
         rc["repeat_count"] = int(self.rep_spin.value())
         rc["show_overlay"] = bool(self.overlay_chk.isChecked())
+        rc["record_mouse"] = not bool(self.ignore_mouse_chk.isChecked())
         self.settings.data["recorder"] = rc
 
         self.settings.data["language"] = self.lang_combo.currentData()
@@ -612,8 +656,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowFlags(QtCore.Qt.WindowType.FramelessWindowHint |
-                            QtCore.Qt.WindowType.WindowSystemMenuHint)
+        self.setWindowFlags(
+            QtCore.Qt.WindowType.Window |
+            QtCore.Qt.WindowType.FramelessWindowHint |
+            QtCore.Qt.WindowType.WindowSystemMenuHint |
+            QtCore.Qt.WindowType.WindowMinimizeButtonHint |
+            QtCore.Qt.WindowType.WindowMaximizeButtonHint
+        )
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground, False)
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
 
@@ -621,6 +670,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._app_icon.isNull():
             self.setWindowIcon(self._app_icon)
             QtWidgets.QApplication.instance().setWindowIcon(self._app_icon)
+        QtCore.QTimer.singleShot(0, self._apply_windows_taskbar_icon)
         
         self.resize(1220, 780)
 
@@ -644,6 +694,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._manual_update_check = False
 
         self._build_ui()
+        self._normalize_button_focus()
         self._apply_theme()
         self._register_bindings()
         self._load_from_settings()
@@ -900,6 +951,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.tab_text_macros = self._tab_text_macros()
         self.tabs.addTab(self.tab_text_macros, self.i18n.t("tab.text_macros"))
+        self.tabs.currentChanged.connect(self._clear_transient_focus)
 
         grip_row = QtWidgets.QHBoxLayout()
         grip_row.addStretch()
@@ -915,6 +967,24 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _btn(self, text: str) -> AnimatedButton:
         return self._reg_btn(AnimatedButton(text))
+
+    def _normalize_button_focus(self, root=None):
+        root = root or self
+        for button in root.findChildren(QtWidgets.QAbstractButton):
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            if isinstance(button, QtWidgets.QPushButton):
+                button.setAutoDefault(False)
+                button.setDefault(False)
+        if hasattr(self, "tabs"):
+            self.tabs.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+
+    def _clear_transient_focus(self, *_args):
+        focused = QtWidgets.QApplication.focusWidget()
+        if isinstance(focused, QtWidgets.QAbstractButton):
+            focused.clearFocus()
+
+    def _apply_windows_taskbar_icon(self):
+        apply_windows_window_icon(self, app_icon_path())
 
     def _hbox(self, *ws):
         h = QtWidgets.QHBoxLayout()
@@ -940,40 +1010,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ac_cps.setValue(float(s.get("cps", 10)))
         self.ac_cps.setEnabled(not bool(s.get("unlimited", False)))
         self.ac_cps.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.UpDownArrows)
-        
-        # SVG yollarını resource_path ile al
-        arrow_up_path = resource_path("resources/icons/arrow_up.svg").replace("\\", "/")
-        arrow_down_path = resource_path("resources/icons/arrow_down.svg").replace("\\", "/")
-        
-        self.ac_cps.setStyleSheet(f"""
-            QDoubleSpinBox {{
-                padding-right: 40px;
-            }}
-            QDoubleSpinBox::up-button {{
-                subcontrol-origin: border;
-                subcontrol-position: center right;
-                width: 20px;
-                right: 0px;
-                border-left: 1px solid #3c4044;
-            }}
-            QDoubleSpinBox::down-button {{
-                subcontrol-origin: border;
-                subcontrol-position: center right;
-                width: 20px;
-                right: 20px;
-                border-left: 1px solid #3c4044;
-            }}
-            QDoubleSpinBox::up-arrow {{
-                image: url({arrow_down_path});
-                width: 16px;
-                height: 16px;
-            }}
-            QDoubleSpinBox::down-arrow {{
-                image: url({arrow_up_path});
-                width: 16px;
-                height: 16px;
-            }}
-        """)
 
         self.ac_button = QtWidgets.QComboBox()
         self.ac_button.addItem(self.i18n.t("mouse.left"), "left")
@@ -1041,12 +1077,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.repeats = QtWidgets.QSpinBox()
         self.repeats.setRange(1, 1_000_000)
         self.repeats.setValue(int(s.get("repeat_count", 1)))
+        self.rec_ignore_mouse_chk = QtWidgets.QCheckBox(self.i18n.t("settings.ignore_mouse_recording"))
+        self.rec_ignore_mouse_chk.setChecked(not bool(s.get("record_mouse", True)))
         self.rec_status = QtWidgets.QLabel(self.i18n.t("rec.status_idle"))
 
         for b in [self.rec_start_btn, self.rec_pause_btn, self.rec_stop_btn, self.play_btn]:
             ctrl.addWidget(b)
         ctrl.addWidget(QtWidgets.QLabel(self.i18n.t("settings.repeat_count")))
         ctrl.addWidget(self.repeats)
+        ctrl.addWidget(self.rec_ignore_mouse_chk)
         ctrl.addStretch()
 
         self.event_table = EventTable(self.i18n)
@@ -1072,6 +1111,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.rec_pause_btn.clicked.connect(self._on_rec_pause)
         self.rec_stop_btn.clicked.connect(self._on_rec_stop)
         self.play_btn.clicked.connect(self._on_play)
+        self.repeats.valueChanged.connect(lambda _v: self._persist_recorder_options())
+        self.rec_ignore_mouse_chk.toggled.connect(lambda _v: self._persist_recorder_options())
 
         self.btn_prof_save.clicked.connect(self._prof_save)
         self.btn_prof_load.clicked.connect(self._prof_load)
@@ -1084,6 +1125,13 @@ class MainWindow(QtWidgets.QMainWindow):
         v.addWidget(self.event_table)
         v.addWidget(self.profile_box)
         return w
+
+    def _persist_recorder_options(self):
+        rc = self.settings.data.get("recorder", {})
+        rc["repeat_count"] = int(self.repeats.value())
+        rc["record_mouse"] = not bool(self.rec_ignore_mouse_chk.isChecked())
+        self.settings.data["recorder"] = rc
+        self.settings.save()
 
     def _tab_macros(self):
         w = QtWidgets.QWidget()
@@ -1358,11 +1406,15 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_rec_start(self):
         if self.recorder.is_recording:
             return
+        self._persist_recorder_options()
         if self.settings.data.get("recorder", {}).get("show_overlay", True):
             self.overlay.apply_theme(self.settings.data.get("theme", "dark"))
             self.overlay.show_overlay()
         ignore_rect = self.overlay.geometry()
-        self.recorder.start_recording(ignore_region=ignore_rect)
+        self.recorder.start_recording(
+            ignore_region=ignore_rect,
+            record_mouse=not bool(self.rec_ignore_mouse_chk.isChecked()),
+        )
         self.rec_status.setText(self.i18n.t("rec.status_recording"))
 
     def _on_rec_pause(self):
@@ -1386,6 +1438,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if not events:
             self.statusBar().showMessage(self.i18n.t("rec.no_events"), 3000)
             return
+        if self.rec_ignore_mouse_chk.isChecked():
+            events = [ev for ev in events if ev.get("type") != "mouse"]
+            if not events:
+                self.statusBar().showMessage(self.i18n.t("rec.no_keyboard_events"), 3000)
+                return
         count = int(self.repeats.value())
         panic = None
         rc = self.settings.data.get("recorder", {})
@@ -1646,6 +1703,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ac_bind_lbl.setText((ac.get("activation_binding") or {}).get("label", self.i18n.t("settings.bind_not_set")))
         rc = s.get("recorder", {})
         self.repeats.setValue(int(rc.get("repeat_count", 1)))
+        self.rec_ignore_mouse_chk.setChecked(not bool(rc.get("record_mouse", True)))
         self._reload_macro_table()
         self._reload_text_macro_table()
 
@@ -1666,11 +1724,14 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("Taxperia")
     app.setApplicationDisplayName(APP_NAME)
+    if hasattr(app, "setDesktopFileName"):
+        app.setDesktopFileName(APP_USER_MODEL_ID)
     app_icon = load_app_icon()
     if not app_icon.isNull():
         app.setWindowIcon(app_icon)
     mw = MainWindow()
     mw.show()
+    mw._apply_windows_taskbar_icon()
     sys.exit(app.exec())
 
 

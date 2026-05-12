@@ -1,4 +1,4 @@
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 from core.input_manager import InputManager, Binding
 
 class MacroDialog(QtWidgets.QDialog):
@@ -55,6 +55,11 @@ class MacroDialog(QtWidgets.QDialog):
         form.addRow(btn_box)
         btn_box.accepted.connect(self.accept)
         btn_box.rejected.connect(self.reject)
+        for button in self.findChildren(QtWidgets.QAbstractButton):
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            if isinstance(button, QtWidgets.QPushButton):
+                button.setAutoDefault(False)
+                button.setDefault(False)
 
     def _hbox(self, *widgets):
         lay = QtWidgets.QHBoxLayout()

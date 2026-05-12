@@ -1,0 +1,6 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security reports
+    url: https://github.com/Taxperia/TaxClicker/security/advisories/new
+    about: Please report security issues privately.
+

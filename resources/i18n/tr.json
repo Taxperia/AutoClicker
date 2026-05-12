@@ -22,6 +22,7 @@
   "settings.hk_play": "Kaydı Oynat",
   "settings.hk_panic": "Panik / Her Şeyi Durdur",
   "settings.overlay_show": "Kayıtta overlay göster",
+  "settings.ignore_mouse_recording": "Fareyi kaydetme",
   "settings.language": "Dil",
   "settings.theme": "Tema",
   "settings.check_updates_on_startup": "Açılışta güncellemeleri kontrol et",
@@ -54,6 +55,7 @@
   "rec.status_recording": "Kayıt yapılıyor",
   "rec.status_paused": "Kayıt duraklatıldı",
   "rec.no_events": "Oynatılacak kayıt yok",
+  "rec.no_keyboard_events": "Oynatılacak klavye olayı yok",
 
   "overlay.stop": "Bitir",
   "overlay.pause": "Duraklat/Sürdür",

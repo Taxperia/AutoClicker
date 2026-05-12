@@ -71,6 +71,11 @@ class TextMacroDialog(QtWidgets.QDialog):
         button_box.accepted.connect(self._on_save)
         button_box.rejected.connect(self.reject)
         layout.addWidget(button_box)
+        for button in self.findChildren(QtWidgets.QAbstractButton):
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            if isinstance(button, QtWidgets.QPushButton):
+                button.setAutoDefault(False)
+                button.setDefault(False)
     
     def _load_existing(self):
         """Mevcut veriyi yükle"""

@@ -1,5 +1,5 @@
 APP_NAME = "TaxClicker"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.3"
 APP_USER_MODEL_ID = "Taxperia.TaxClicker"
 
 APP_DEVELOPER_NAME = "Taxperia"

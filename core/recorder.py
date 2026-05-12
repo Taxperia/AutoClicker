@@ -20,13 +20,15 @@ class Recorder(QtCore.QObject):
         self._last_t = 0.0
         self.is_recording = False
         self.is_paused = False
+        self.record_mouse = True
         self._ignore_region = None  # QtCore.QRect
 
-    def start_recording(self, ignore_region=None):
+    def start_recording(self, ignore_region=None, record_mouse=True):
         if self.is_recording:
             return
         self.events = []
         self._ignore_region = ignore_region
+        self.record_mouse = bool(record_mouse)
         self._t0 = time.perf_counter()
         self._last_t = self._t0
         self.is_recording = True
@@ -35,9 +37,11 @@ class Recorder(QtCore.QObject):
         self.overlay.log(self.overlay.i18n.t("overlay.recording_started"))
 
         self._k_listener = keyboard.Listener(on_press=self._on_key_press, on_release=self._on_key_release)
-        self._m_listener = mouse.Listener(on_click=self._on_click, on_scroll=self._on_scroll, on_move=self._on_move)
         self._k_listener.start()
-        self._m_listener.start()
+        self._m_listener = None
+        if self.record_mouse:
+            self._m_listener = mouse.Listener(on_click=self._on_click, on_scroll=self._on_scroll, on_move=self._on_move)
+            self._m_listener.start()
 
     def pause(self):
         self.is_paused = True
@@ -96,7 +100,7 @@ class Recorder(QtCore.QObject):
 
     # Mouse handlers
     def _on_click(self, x, y, button, pressed):
-        if not self.is_recording or self.is_paused:
+        if not self.is_recording or self.is_paused or not self.record_mouse:
             return
         if self._in_ignore_region(x, y):
             return
@@ -107,7 +111,7 @@ class Recorder(QtCore.QObject):
         self.overlay.log(f"{'+' if pressed else '-'} {code} @ {x},{y}")
 
     def _on_scroll(self, x, y, dx, dy):
-        if not self.is_recording or self.is_paused:
+        if not self.is_recording or self.is_paused or not self.record_mouse:
             return
         if self._in_ignore_region(x, y):
             return
@@ -117,7 +121,7 @@ class Recorder(QtCore.QObject):
         self.overlay.log(f"scroll {dx},{dy} @ {x},{y}")
 
     def _on_move(self, x, y):
-        if not self.is_recording or self.is_paused:
+        if not self.is_recording or self.is_paused or not self.record_mouse:
             return
         if self._in_ignore_region(x, y):
             return

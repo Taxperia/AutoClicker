@@ -22,6 +22,7 @@
   "settings.hk_play": "Play Recording",
   "settings.hk_panic": "Panic / Stop All",
   "settings.overlay_show": "Show overlay while recording",
+  "settings.ignore_mouse_recording": "Do not record mouse",
   "settings.language": "Language",
   "settings.theme": "Theme",
   "settings.check_updates_on_startup": "Check for updates on startup",
@@ -54,6 +55,7 @@
   "rec.status_recording": "Recording",
   "rec.status_paused": "Paused",
   "rec.no_events": "No events to play",
+  "rec.no_keyboard_events": "No keyboard events to play",
 
   "overlay.stop": "Stop",
   "overlay.pause": "Pause/Resume",

@@ -45,6 +45,11 @@ class PatternDialog(QtWidgets.QDialog):
         main.addWidget(box)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
+        for button in self.findChildren(QtWidgets.QAbstractButton):
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            if isinstance(button, QtWidgets.QPushButton):
+                button.setAutoDefault(False)
+                button.setDefault(False)
 
         # connections
         self.btn_add_current.clicked.connect(self._add_current)

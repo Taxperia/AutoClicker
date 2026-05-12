@@ -21,6 +21,7 @@ DEFAULT_SETTINGS = {
     "recorder": {
         "repeat_count": 1,
         "show_overlay": True,
+        "record_mouse": True,
         "hk_start": None,
         "hk_pause": None,
         "hk_stop": None,

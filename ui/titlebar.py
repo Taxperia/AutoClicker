@@ -1,5 +1,53 @@
 from PySide6 import QtCore, QtGui, QtWidgets
 
+class CaptionButton(QtWidgets.QAbstractButton):
+    def __init__(self, icon_name: str, tooltip: str, parent=None):
+        super().__init__(parent)
+        self._icon_name = icon_name
+        self.setToolTip(tooltip)
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.setFixedSize(48, TitleBar.HEIGHT)
+
+    def set_icon_name(self, icon_name: str):
+        self._icon_name = icon_name
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+
+        hovered = self.underMouse()
+        pressed = self.isDown()
+        if hovered:
+            if self._icon_name == "close":
+                bg = QtGui.QColor("#b91c1c" if pressed else "#dc2626")
+            else:
+                bg = QtGui.QColor(255, 255, 255, 34 if pressed else 20)
+            painter.fillRect(self.rect(), bg)
+
+        color = QtGui.QColor("#ffffff" if self._icon_name == "close" and hovered else "#d7dce1")
+        pen = QtGui.QPen(color, 1.65)
+        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+
+        cx = self.width() / 2
+        cy = self.height() / 2
+        if self._icon_name == "minimize":
+            painter.drawLine(QtCore.QPointF(cx - 6, cy + 5), QtCore.QPointF(cx + 6, cy + 5))
+        elif self._icon_name == "maximize":
+            painter.drawRoundedRect(QtCore.QRectF(cx - 6, cy - 5, 12, 10), 1.2, 1.2)
+        elif self._icon_name == "restore":
+            painter.drawRoundedRect(QtCore.QRectF(cx - 3, cy - 6, 10, 9), 1.0, 1.0)
+            painter.drawLine(QtCore.QPointF(cx - 6, cy - 2), QtCore.QPointF(cx - 6, cy + 6))
+            painter.drawLine(QtCore.QPointF(cx - 6, cy + 6), QtCore.QPointF(cx + 3, cy + 6))
+            painter.drawLine(QtCore.QPointF(cx - 6, cy - 2), QtCore.QPointF(cx - 3, cy - 2))
+        elif self._icon_name == "close":
+            painter.drawLine(QtCore.QPointF(cx - 5, cy - 5), QtCore.QPointF(cx + 5, cy + 5))
+            painter.drawLine(QtCore.QPointF(cx + 5, cy - 5), QtCore.QPointF(cx - 5, cy + 5))
+
 class TitleBar(QtWidgets.QWidget):
     HEIGHT = 34
 
@@ -35,20 +83,22 @@ class TitleBar(QtWidgets.QWidget):
         self.btn_settings.setToolTip("Ayarlar - Tema, dil, kısayollar ve genel tercihleri yapılandırır")
         self.btn_settings.setAutoRaise(True)
         self.btn_settings.setIconSize(QtCore.QSize(18, 18))
+        self.btn_settings.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
 
         self.btn_panic = QtWidgets.QToolButton()
         self.btn_panic.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.btn_panic.setToolTip("Acil Durdur - Tüm çalışan işlemleri anında durdurur")
         self.btn_panic.setAutoRaise(True)
         self.btn_panic.setIconSize(QtCore.QSize(18, 18))
+        self.btn_panic.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
 
         lay.addWidget(self.btn_settings)
         lay.addWidget(self.btn_panic)
 
         # Windows style caption buttons (order: Minimize, Maximize/Restore, Close)
-        self.btn_min = self._caption_button("_", "Simge Durumuna Küçült")
-        self.btn_max = self._caption_button("□", "Büyüt / Geri")
-        self.btn_close = self._caption_button("×", "Kapat")
+        self.btn_min = CaptionButton("minimize", "Simge Durumuna Küçült", self)
+        self.btn_max = CaptionButton("maximize", "Büyüt / Geri", self)
+        self.btn_close = CaptionButton("close", "Kapat", self)
 
         lay.addWidget(self.btn_min)
         lay.addWidget(self.btn_max)
@@ -78,40 +128,15 @@ class TitleBar(QtWidgets.QWidget):
             QToolButton:pressed {
                 background: rgba(255,255,255,0.16);
             }
-            QToolButton#closeBtn:hover {
-                background: #E81123;
-                color: #ffffff;
-            }
-            QToolButton#closeBtn:pressed {
-                background: #B50D1B;
-            }
         """)
-
-    def _caption_button(self, text: str, tooltip: str) -> QtWidgets.QToolButton:
-        btn = QtWidgets.QToolButton()
-        btn.setText(text)
-        btn.setToolTip(tooltip)
-        btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        btn.setAutoRaise(True)
-        btn.setMinimumWidth(50)
-        btn.setFixedHeight(self.HEIGHT)
-        btn.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
-        # Font boyutunu büyüt
-        font = btn.font()
-        font.setPointSize(24)
-        font.setBold(False)
-        btn.setFont(font)
-        if text == "×":
-            btn.setObjectName("closeBtn")
-        return btn
 
     def _toggle_max_restore(self):
         if self._window.isMaximized():
             self._window.showNormal()
-            self.btn_max.setText("□")
+            self.btn_max.set_icon_name("maximize")
         else:
             self._window.showMaximized()
-            self.btn_max.setText("■")
+            self.btn_max.set_icon_name("restore")
 
     def set_icons(self, settings_icon: QtGui.QIcon, panic_icon: QtGui.QIcon, app_icon: QtGui.QIcon):
         self.btn_settings.setIcon(settings_icon)

@@ -1,8 +1,10 @@
-# Macro + AutoClicker (Windows, Python)
+# TaxClicker
+
+Windows için Python ve PySide6 ile geliştirilmiş makro kaydedici ve otomatik tıklayıcı.
 
 Bu uygulama iki ana işlevi bir araya getirir:
 - Auto Clicker: Sınırsız veya belirli CPS (clicks per second) ile otomatik tıklama, istediğiniz klavye/fare tuşuna global kısayol atama (fare ileri/geri dahil), "Toggle" veya "Hold" modu.
-- Macro Recorder: Klavye ve fare hareketlerini global olarak kaydeder, overlay (sol üstte) ile durum ve log gösterir, kaydı (zamanlamalarıyla) çoklu tekrar sayısı kadar oynatır, başlat/duraklat/bitir/oynat için global kısayollar.
+- Macro Recorder: Klavye ve isteğe bağlı fare hareketlerini global olarak kaydeder, overlay (sol üstte) ile durum ve log gösterir, kaydı (zamanlamalarıyla) çoklu tekrar sayısı kadar oynatır, başlat/duraklat/bitir/oynat için global kısayollar.
 
 > Uyarı: Anti-cheat korumalı oyunlar, hile önleme ve kullanım şartları gereği bu tür otomasyonlara izin vermeyebilir. Bu yazılımı yalnızca izin verilen senaryolarda, yasal çerçevede ve hedef uygulamaların kullanım koşullarına uygun olarak kullanın. Gerekirse uygulamayı yönetici olarak çalıştırın.
 
@@ -34,6 +36,7 @@ python main.py
   - Buton seçimi: sol/sağ/orta
 - Macro Recorder:
   - Global klavye/fare kaydı (move, click, scroll, key press/release)
+  - "Fareyi kaydetme" seçeneği ile sadece klavye olaylarını kaydetme ve oynatma
   - Overlay: sol üstte, her uygulamanın üzerinde bir mini kontrol paneli ve log penceresi
   - Kısayollar: başlat/duraklat/bitir/oynat ve “Panic/Stop All”
   - Tekrar sayısı: N kez ardışık oynatma
