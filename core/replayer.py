@@ -1,3 +1,4 @@
+import random
 import threading
 import time
 from typing import List, Dict, Optional
@@ -23,9 +24,13 @@ class Replayer:
         self.mouse = MouseController()
         self._panic_binding: Optional[Binding] = None
         self._input_mgr = None
+        self._jitter = 0.0
 
-    def play(self, events: List[Dict], repeat: int = 1, panic_binding: Optional[Binding] = None, input_manager=None):
+    def play(self, events: List[Dict], repeat: Optional[int] = 1, panic_binding: Optional[Binding] = None,
+             input_manager=None, jitter_ms: int = 0):
+        """repeat=None -> sonsuz döngü. jitter_ms -> her gecikmeye ±rastgele ms."""
         self.stop()
+        self._jitter = max(0, int(jitter_ms or 0)) / 1000.0
         self._stop_flag.clear()
         self._panic_binding = panic_binding
         self._input_mgr = input_manager
@@ -39,15 +44,29 @@ class Replayer:
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=1.0)
 
-    def _run(self, events: List[Dict], repeat: int):
+    @property
+    def is_running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive() and not self._stop_flag.is_set())
+
+    def _sleep(self, dt: float):
+        # Durdurma isteğine hızlı tepki vermek için bekleme
+        self._stop_flag.wait(dt)
+
+    def _run(self, events: List[Dict], repeat: Optional[int]):
         try:
-            for _i in range(repeat):
+            i = 0
+            while repeat is None or i < repeat:
+                i += 1
                 for ev in events:
                     if self._stop_flag.is_set():
                         return
-                    dt = ev.get("t", 0)
+                    dt = float(ev.get("t", 0) or 0)
+                    if self._jitter:
+                        dt = max(0.0, dt + random.uniform(-self._jitter, self._jitter))
                     if dt > 0:
-                        time.sleep(dt)
+                        self._sleep(dt)
+                        if self._stop_flag.is_set():
+                            return
                     t = ev.get("type")
                     action = ev.get("action")
                     if t == "key":

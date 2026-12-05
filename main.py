@@ -107,6 +107,9 @@ from core.recorder import Recorder
 from core.replayer import Replayer
 from core.macro_manager import MacroManager
 from core.profile_manager import ProfileManager
+from core import macro_io
+from core.point_clicker import PointClicker
+from ui.point_overlay import PointOverlayManager
 from core.text_macro import TextMacroManager
 
 # UI Yardımcıları
@@ -115,7 +118,7 @@ from ui.tr import I18N
 from ui.theme import ThemeManager
 from ui.macro_dialog import MacroDialog
 from ui.text_macro_dialog import TextMacroDialog
-from ui.titlebar import TitleBar         # Güncel (transparan + renkli daire butonlar)
+from ui.titlebar import TitleBar, DialogTitleBar         # Güncel (transparan + renkli daire butonlar)
 from ui.icon_helper import recolor_svg_icon  # Dinamik ikon recolor (SVG)
 
 
@@ -362,18 +365,28 @@ class AnimatedButton(QtWidgets.QPushButton):
 # Event Table
 # ==============================================================
 class EventTable(QtWidgets.QTableWidget):
+    """Shows recorded events. The delay column (ms) is editable by double-click."""
+    eventsEdited = QtCore.Signal()
+
     def __init__(self, i18n: I18N):
         super().__init__()
         self.i18n = i18n
+        self._events: list = []
+        self._loading = False
         self.setColumnCount(5)
         self.setHorizontalHeaderLabels(self._headers())
         self.horizontalHeader().setStretchLastSection(True)
         self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
-        self.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setEditTriggers(
+            QtWidgets.QAbstractItemView.EditTrigger.DoubleClicked |
+            QtWidgets.QAbstractItemView.EditTrigger.EditKeyPressed
+        )
+        self.itemChanged.connect(self._on_item_changed)
 
     def _headers(self):
         return [
-            self.i18n.t("table.time"),
+            self.i18n.t("table.delay_ms"),
             self.i18n.t("table.type"),
             self.i18n.t("table.action"),
             self.i18n.t("table.position"),
@@ -384,16 +397,50 @@ class EventTable(QtWidgets.QTableWidget):
         self.setHorizontalHeaderLabels(self._headers())
 
     def load_events(self, events: list):
-        self.setRowCount(0)
-        for ev in events:
-            r = self.rowCount()
-            self.insertRow(r)
-            self.setItem(r, 0, QtWidgets.QTableWidgetItem(f'{ev.get("t", 0):.3f}s'))
-            self.setItem(r, 1, QtWidgets.QTableWidgetItem(str(ev.get("type", ""))))
-            self.setItem(r, 2, QtWidgets.QTableWidgetItem(str(ev.get("action", ""))))
-            pos = ev.get("pos")
-            self.setItem(r, 3, QtWidgets.QTableWidgetItem("" if not pos else f"{pos[0]},{pos[1]}"))
-            self.setItem(r, 4, QtWidgets.QTableWidgetItem(ev.get("detail", "")))
+        """Binds the table to the given list (edits write back into it)."""
+        self._events = events
+        self._loading = True
+        self.setUpdatesEnabled(False)
+        try:
+            self.setRowCount(0)
+            self.setRowCount(len(events))
+            ro = QtCore.Qt.ItemFlag.ItemIsSelectable | QtCore.Qt.ItemFlag.ItemIsEnabled
+            for r, ev in enumerate(events):
+                delay = QtWidgets.QTableWidgetItem(str(int(round(float(ev.get("t", 0) or 0) * 1000))))
+                delay.setTextAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
+                self.setItem(r, 0, delay)
+                code = ev.get("code", "")
+                detail = ev.get("detail", "") or ("" if ev.get("action") == "move" else str(code))
+                pos = ev.get("pos")
+                cells = [str(ev.get("type", "")), str(ev.get("action", "")),
+                         "" if not pos else f"{pos[0]},{pos[1]}", detail]
+                for c, val in enumerate(cells, start=1):
+                    it = QtWidgets.QTableWidgetItem(val)
+                    it.setFlags(ro)
+                    self.setItem(r, c, it)
+        finally:
+            self.setUpdatesEnabled(True)
+            self._loading = False
+
+    def _on_item_changed(self, item: QtWidgets.QTableWidgetItem):
+        if self._loading or item.column() != 0:
+            return
+        r = item.row()
+        if not (0 <= r < len(self._events)):
+            return
+        txt = item.text().strip().lower().replace("ms", "").replace(",", ".").strip()
+        try:
+            ms_val = max(0, int(round(float(txt))))
+        except ValueError:
+            ms_val = int(round(float(self._events[r].get("t", 0) or 0) * 1000))
+        self._events[r]["t"] = ms_val / 1000.0
+        self._loading = True
+        item.setText(str(ms_val))
+        self._loading = False
+        self.eventsEdited.emit()
+
+    def selected_rows(self) -> List[int]:
+        return sorted({i.row() for i in self.selectionModel().selectedRows()})
 
 
 # ==============================================================
@@ -466,8 +513,12 @@ class SettingsDialog(QtWidgets.QDialog):
         self.settings = settings
         self.i18n = i18n
         self.theme = theme
+        # Sistem başlık çubuğu yerine uygulamanın kendi başlık çubuğu (özel X)
+        self.setWindowFlags(QtCore.Qt.WindowType.Dialog | QtCore.Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("settingsDialog")
         self.setWindowTitle(self.i18n.t("settings.title"))
-        self.resize(720, 540)
+        self.resize(720, 560)
+        self.title_bar = DialogTitleBar(self, self.i18n.t("settings.title"), self.i18n.t("common.close"))
 
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self._tab_appearance(), self.i18n.t("settings.tab_appearance"))
@@ -485,8 +536,18 @@ class SettingsDialog(QtWidgets.QDialog):
         buttons.rejected.connect(self.reject)
 
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(self.tabs)
-        layout.addWidget(buttons)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(0)
+        layout.addWidget(self.title_bar)
+        body = QtWidgets.QVBoxLayout()
+        body.setContentsMargins(10, 6, 10, 10)
+        body.addWidget(self.tabs)
+        body.addWidget(buttons)
+        layout.addLayout(body)
+        border = MainWindow.THEME_BUTTON_COLORS.get(
+            self.settings.data.get("theme", "dark"), MainWindow.THEME_BUTTON_COLORS["default"]
+        )["border"]
+        self.setStyleSheet(f"QDialog#settingsDialog{{border:1px solid {border};}}")
         for button in self.findChildren(QtWidgets.QAbstractButton):
             button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
             if isinstance(button, QtWidgets.QPushButton):
@@ -577,7 +638,61 @@ class SettingsDialog(QtWidgets.QDialog):
         f.addRow(self.i18n.t("settings.language"), self.lang_combo)
         f.addRow(self.i18n.t("settings.theme"), self.theme_combo)
         f.addRow("", self.update_startup_chk)
+
+        tray = self.settings.data.get("tray", {}) or {}
+        self.min_to_tray_chk = QtWidgets.QCheckBox(self.i18n.t("tray.minimize_to_tray"))
+        self.min_to_tray_chk.setChecked(bool(tray.get("minimize_to_tray", False)))
+        self.close_to_tray_chk = QtWidgets.QCheckBox(self.i18n.t("tray.close_to_tray"))
+        self.close_to_tray_chk.setChecked(bool(tray.get("close_to_tray", False)))
+        f.addRow(self.i18n.t("tray.section"), self.min_to_tray_chk)
+        f.addRow("", self.close_to_tray_chk)
+
+        btn_backup = AnimatedButton(self.i18n.t("backup.export"))
+        btn_restore = AnimatedButton(self.i18n.t("backup.import"))
+        btn_backup.clicked.connect(self._backup_export)
+        btn_restore.clicked.connect(self._backup_import)
+        f.addRow(self.i18n.t("backup.section"), self._hbox(btn_backup, btn_restore))
+        hint = QtWidgets.QLabel(self.i18n.t("backup.hint"))
+        hint.setWordWrap(True)
+        f.addRow("", hint)
         return w
+
+    def _backup_export(self):
+        from datetime import datetime
+        fn, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, self.i18n.t("backup.export"),
+            f"TaxClicker-backup-{datetime.now():%Y%m%d-%H%M}.zip", "TaxClicker Backup (*.zip)",
+        )
+        if not fn:
+            return
+        self._collect_into_settings()
+        self.settings.save()
+        try:
+            from pathlib import Path
+            self.settings.export_backup(Path(fn))
+            QtWidgets.QMessageBox.information(self, APP_NAME, self.i18n.t("backup.export_ok"))
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, self.i18n.t("common.error"), f"{self.i18n.t('backup.failed')}\n{e}")
+
+    def _backup_import(self):
+        fn, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, self.i18n.t("backup.import"), "", "TaxClicker Backup (*.zip);;JSON (*.json)"
+        )
+        if not fn:
+            return
+        ans = QtWidgets.QMessageBox.question(self, APP_NAME, self.i18n.t("backup.confirm"))
+        if ans != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        try:
+            from pathlib import Path
+            self.settings.import_backup(Path(fn))
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, self.i18n.t("common.error"), f"{self.i18n.t('backup.failed')}\n{e}")
+            return
+        self.reject()
+        parent = self.parent()
+        if parent is not None and hasattr(parent, "_after_settings_restore"):
+            parent._after_settings_restore()
 
     def _tab_about(self):
         w = QtWidgets.QWidget()
@@ -625,19 +740,25 @@ class SettingsDialog(QtWidgets.QDialog):
         r[key] = binding.to_dict()
         self.settings.data["recorder"] = r
 
-    def _on_save(self):
+    def _collect_into_settings(self):
         rc = self.settings.data.get("recorder", {})
         rc["repeat_count"] = int(self.rep_spin.value())
         rc["show_overlay"] = bool(self.overlay_chk.isChecked())
         rc["record_mouse"] = not bool(self.ignore_mouse_chk.isChecked())
         self.settings.data["recorder"] = rc
-
         self.settings.data["language"] = self.lang_combo.currentData()
         self.settings.data["theme"] = self.theme_combo.currentData()
         self.settings.data["updates"] = {
             **(self.settings.data.get("updates") or {}),
             "check_on_startup": bool(self.update_startup_chk.isChecked()),
         }
+        self.settings.data["tray"] = {
+            "minimize_to_tray": bool(self.min_to_tray_chk.isChecked()),
+            "close_to_tray": bool(self.close_to_tray_chk.isChecked()),
+        }
+
+    def _on_save(self):
+        self._collect_into_settings()
         self.settings.save()
         self.accept()
 
@@ -646,6 +767,8 @@ class SettingsDialog(QtWidgets.QDialog):
 # Main Window
 # ==============================================================
 class MainWindow(QtWidgets.QMainWindow):
+    # pynput iş parçacığından GUI iş parçacığına güvenli geçiş
+    _uiCall = QtCore.Signal(object)
     THEME_BUTTON_COLORS: Dict[str, Dict[str, str]] = {
         "dark":   dict(base="#2d3033", hover="#35393d", press="#25282b", border="#454a50", text="#e5e7eb"),
         "light":  dict(base="#ffffff", hover="#eef2f6", press="#e3e7ec", border="#d2d7dc", text="#1f2328"),
@@ -689,6 +812,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.text_macro_manager.load_from_settings()
         self.profile_manager = ProfileManager()
         self.overlay.set_actions(self._on_rec_pause, self._on_rec_stop)
+        self._uiCall.connect(lambda fn: fn())
+        self.point_clicker = PointClicker()
+        self.point_clicker.on_finished = lambda: self._uiCall.emit(self._on_point_clicker_finished)
+        self.point_overlays = PointOverlayManager(self)
+        self.point_overlays.pointMoved.connect(self._on_point_marker_moved)
+        self.point_overlays.pointDeleteRequested.connect(self._point_delete_index)
+        self._really_quit = False
+        self._tray_hint_shown = False
 
         self._anim_buttons: List[AnimatedButton] = []
         self._manual_update_check = False
@@ -701,6 +832,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # Auto Update
         self._setup_updater()
+
+        # Sistem tepsisi
+        self._setup_tray()
 
         # Update kontrol kısayolu
         QtGui.QShortcut(QtGui.QKeySequence("Ctrl+U"), self, activated=self._manual_check_updates)
@@ -943,6 +1077,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tab_ac = self._tab_autoclicker()
         self.tabs.addTab(self.tab_ac, self.i18n.t("tab.autoclicker"))
 
+        self.tab_points = self._tab_point_clicker()
+        self.tabs.addTab(self.tab_points, self.i18n.t("tab.point_clicker"))
+
         self.tab_rec = self._tab_recorder()
         self.tabs.addTab(self.tab_rec, self.i18n.t("tab.recorder"))
 
@@ -1059,6 +1196,13 @@ class MainWindow(QtWidgets.QMainWindow):
         f.addRow(self.i18n.t("settings.mouse_button"), self.ac_button)
         f.addRow(self.i18n.t("settings.click_behavior"), self.ac_click_behavior)
         f.addRow(self.i18n.t("settings.mode"), self.ac_mode)
+        self.ac_jitter = QtWidgets.QSpinBox()
+        self.ac_jitter.setRange(0, 10_000)
+        self.ac_jitter.setSuffix(" ms")
+        self.ac_jitter.setValue(int(s.get("jitter_ms", 0)))
+        self.ac_jitter.setToolTip(self.i18n.t("common.random_tooltip"))
+        self.ac_jitter.valueChanged.connect(lambda _v: self._persist_autoclicker_settings())
+        f.addRow(self.i18n.t("common.random_delay"), self.ac_jitter)
         f.addRow(self.i18n.t("settings.target_window"), self._hbox(self.ac_target_window_label, self.ac_select_window_btn))
         f.addRow(self.i18n.t("settings.activation_binding"), self._hbox(self.ac_bind_lbl, self.ac_bind_btn))
         f.addRow("", self._hbox(self.ac_start_btn, self.ac_stop_btn))
@@ -1085,10 +1229,55 @@ class MainWindow(QtWidgets.QMainWindow):
             ctrl.addWidget(b)
         ctrl.addWidget(QtWidgets.QLabel(self.i18n.t("settings.repeat_count")))
         ctrl.addWidget(self.repeats)
+        self.rec_infinite_chk = QtWidgets.QCheckBox(self.i18n.t("rec.infinite"))
+        self.rec_infinite_chk.setChecked(bool(s.get("infinite", False)))
+        self.repeats.setEnabled(not self.rec_infinite_chk.isChecked())
+        self.rec_infinite_chk.toggled.connect(lambda on: self.repeats.setEnabled(not on))
+        self.rec_infinite_chk.toggled.connect(lambda _v: self._persist_recorder_options())
+        self.rec_jitter = QtWidgets.QSpinBox()
+        self.rec_jitter.setRange(0, 10_000)
+        self.rec_jitter.setSuffix(" ms")
+        self.rec_jitter.setValue(int(s.get("random_ms", 0)))
+        self.rec_jitter.setToolTip(self.i18n.t("common.random_tooltip"))
+        self.rec_jitter.valueChanged.connect(lambda _v: self._persist_recorder_options())
+        ctrl.addWidget(self.rec_infinite_chk)
+        ctrl.addWidget(QtWidgets.QLabel(self.i18n.t("common.random_delay")))
+        ctrl.addWidget(self.rec_jitter)
         ctrl.addWidget(self.rec_ignore_mouse_chk)
         ctrl.addStretch()
 
         self.event_table = EventTable(self.i18n)
+        self.event_table.eventsEdited.connect(self._on_events_edited)
+
+        # Delay (ms) editing row
+        edit_row = QtWidgets.QHBoxLayout()
+        self.delay_ms_spin = QtWidgets.QSpinBox()
+        self.delay_ms_spin.setRange(0, 3_600_000)
+        self.delay_ms_spin.setSuffix(" ms")
+        self.delay_ms_spin.setValue(int(s.get("default_delay_ms", 50)))
+        self.btn_delay_selected = self._btn(self.i18n.t("rec.delay_apply_selected"))
+        self.btn_delay_all = self._btn(self.i18n.t("rec.delay_apply_all"))
+        self.btn_ev_delete = self._btn(self.i18n.t("rec.delete_selected"))
+        self.btn_ev_strip_moves = self._btn(self.i18n.t("rec.strip_moves"))
+        self.speed_spin = QtWidgets.QSpinBox()
+        self.speed_spin.setRange(10, 1000)
+        self.speed_spin.setSuffix(" %")
+        self.speed_spin.setValue(int(s.get("speed_percent", 100)))
+        self.speed_spin.setToolTip(self.i18n.t("rec.speed_tooltip"))
+        edit_row.addWidget(QtWidgets.QLabel(self.i18n.t("rec.delay")))
+        edit_row.addWidget(self.delay_ms_spin)
+        for b in [self.btn_delay_selected, self.btn_delay_all, self.btn_ev_delete, self.btn_ev_strip_moves]:
+            edit_row.addWidget(b)
+        edit_row.addSpacing(12)
+        edit_row.addWidget(QtWidgets.QLabel(self.i18n.t("rec.speed")))
+        edit_row.addWidget(self.speed_spin)
+        edit_row.addStretch()
+        self.btn_delay_selected.clicked.connect(lambda: self._set_event_delays(selected_only=True))
+        self.btn_delay_all.clicked.connect(lambda: self._set_event_delays(selected_only=False))
+        self.btn_ev_delete.clicked.connect(self._delete_selected_events)
+        self.btn_ev_strip_moves.clicked.connect(self._strip_mouse_moves)
+        self.delay_ms_spin.valueChanged.connect(lambda _v: self._persist_recorder_options())
+        self.speed_spin.valueChanged.connect(lambda _v: self._persist_recorder_options())
 
         self.profile_box = QtWidgets.QGroupBox(self.i18n.t("profile.section"))
         pb = QtWidgets.QVBoxLayout(self.profile_box)
@@ -1122,6 +1311,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         v.addLayout(ctrl)
         v.addWidget(self.rec_status)
+        v.addLayout(edit_row)
         v.addWidget(self.event_table)
         v.addWidget(self.profile_box)
         return w
@@ -1130,8 +1320,66 @@ class MainWindow(QtWidgets.QMainWindow):
         rc = self.settings.data.get("recorder", {})
         rc["repeat_count"] = int(self.repeats.value())
         rc["record_mouse"] = not bool(self.rec_ignore_mouse_chk.isChecked())
+        if hasattr(self, "rec_jitter"):
+            rc["infinite"] = bool(self.rec_infinite_chk.isChecked())
+            rc["random_ms"] = int(self.rec_jitter.value())
+        if hasattr(self, "delay_ms_spin"):
+            rc["default_delay_ms"] = int(self.delay_ms_spin.value())
+            rc["speed_percent"] = int(self.speed_spin.value())
         self.settings.data["recorder"] = rc
         self.settings.save()
+
+    # ---- Event editing ----
+    def _current_events(self) -> list:
+        if self.recorder.events is None:
+            self.recorder.events = []
+        return self.recorder.events
+
+    def _on_events_edited(self):
+        self.statusBar().showMessage(self.i18n.t("rec.events_updated"), 1500)
+
+    def _set_event_delays(self, selected_only: bool):
+        events = self._current_events()
+        if not events:
+            self.statusBar().showMessage(self.i18n.t("rec.no_events"), 3000)
+            return
+        rows = self.event_table.selected_rows() if selected_only else list(range(len(events)))
+        if not rows:
+            self.statusBar().showMessage(self.i18n.t("rec.select_rows"), 3000)
+            return
+        sec = int(self.delay_ms_spin.value()) / 1000.0
+        for r in rows:
+            if 0 <= r < len(events):
+                events[r]["t"] = sec
+        self.event_table.load_events(events)
+        self.statusBar().showMessage(self.i18n.t("rec.events_updated"), 2000)
+
+    def _delete_selected_events(self):
+        events = self._current_events()
+        rows = self.event_table.selected_rows()
+        if not rows:
+            self.statusBar().showMessage(self.i18n.t("rec.select_rows"), 3000)
+            return
+        for r in reversed(rows):
+            if 0 <= r < len(events):
+                events.pop(r)
+        self.event_table.load_events(events)
+        self.statusBar().showMessage(self.i18n.t("rec.events_updated"), 2000)
+
+    def _strip_mouse_moves(self):
+        events = self._current_events()
+        kept, carry = [], 0.0
+        for ev in events:
+            if ev.get("type") == "mouse" and ev.get("action") == "move":
+                carry += float(ev.get("t", 0) or 0)  # keep total timing
+                continue
+            if carry:
+                ev["t"] = float(ev.get("t", 0) or 0) + carry
+                carry = 0.0
+            kept.append(ev)
+        events[:] = kept
+        self.event_table.load_events(events)
+        self.statusBar().showMessage(self.i18n.t("rec.events_updated"), 2000)
 
     def _tab_macros(self):
         w = QtWidgets.QWidget()
@@ -1282,6 +1530,16 @@ class MainWindow(QtWidgets.QMainWindow):
             except Exception:
                 pass
 
+        # Çoklu nokta tıklayıcı
+        pcb = (self.settings.data.get("point_clicker") or {}).get("binding") or {}
+        if pcb.get("code"):
+            try:
+                self.input_mgr.register_binding(
+                    Binding.from_dict(pcb), on_press=lambda _b: self._uiCall.emit(self._toggle_point_clicker)
+                )
+            except Exception:
+                pass
+
         # Text Macros
         self.text_macro_manager.load_from_settings()
         for tm in self.text_macro_manager.list_macros():
@@ -1308,7 +1566,8 @@ class MainWindow(QtWidgets.QMainWindow):
             "button": self.ac_button.currentData(),
             "mode": self.ac_mode.currentData(),
             "click_behavior": self.ac_click_behavior.currentData(),
-            "target_window": target or None
+            "target_window": target or None,
+            "jitter_ms": int(self.ac_jitter.value()),
         }
 
     def _persist_autoclicker_settings(self):
@@ -1319,6 +1578,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "button": self.ac_button.currentData(),
             "mode": self.ac_mode.currentData(),
             "click_behavior": self.ac_click_behavior.currentData(),
+            "jitter_ms": int(self.ac_jitter.value()) if hasattr(self, "ac_jitter") else int(ac.get("jitter_ms", 0)),
             "target_window": "" if self.ac_target_window_label.text() == self.i18n.t("settings.all_windows")
                             else self.ac_target_window_label.text(),
         })
@@ -1402,6 +1662,374 @@ class MainWindow(QtWidgets.QMainWindow):
         self.autoclicker.stop()
         self.ac_status.setText(self.i18n.t("ac.status_idle"))
 
+    # ---------- Çoklu Nokta Tıklayıcı ----------
+    def _pc_cfg(self) -> dict:
+        pc = self.settings.data.setdefault("point_clicker", {})
+        pc.setdefault("points", [])
+        return pc
+
+    def _tab_point_clicker(self):
+        pc = self._pc_cfg()
+        w = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(w)
+
+        info = QtWidgets.QLabel(self.i18n.t("pc.info"))
+        info.setWordWrap(True)
+        v.addWidget(info)
+
+        row = QtWidgets.QHBoxLayout()
+        self.pc_add_btn = self._btn(self.i18n.t("pc.add"))
+        self.pc_add_cursor_btn = self._btn(self.i18n.t("pc.add_cursor"))
+        self.pc_del_btn = self._btn(self.i18n.t("pc.delete"))
+        self.pc_clear_btn = self._btn(self.i18n.t("pc.clear"))
+        self.pc_show_chk = QtWidgets.QCheckBox(self.i18n.t("pc.show_points"))
+        self.pc_show_chk.setChecked(bool(pc.get("show_points", True)))
+        for b in [self.pc_add_btn, self.pc_add_cursor_btn, self.pc_del_btn, self.pc_clear_btn]:
+            row.addWidget(b)
+        row.addWidget(self.pc_show_chk)
+        row.addStretch()
+        v.addLayout(row)
+
+        form = QtWidgets.QFormLayout()
+        self.pc_mode = QtWidgets.QComboBox()
+        self.pc_mode.addItem(self.i18n.t("pc.mode_independent"), "independent")
+        self.pc_mode.addItem(self.i18n.t("pc.mode_sequence"), "sequence")
+        idx = self.pc_mode.findData(pc.get("mode", "independent"))
+        self.pc_mode.setCurrentIndex(max(0, idx))
+
+        self.pc_interval = QtWidgets.QSpinBox()
+        self.pc_interval.setRange(1, 3_600_000)
+        self.pc_interval.setSuffix(" ms")
+        self.pc_interval.setValue(int(pc.get("default_interval_ms", 100)))
+        self.pc_interval_all_btn = self._btn(self.i18n.t("rec.delay_apply_all"))
+
+        self.pc_button = QtWidgets.QComboBox()
+        for key in ("left", "right", "middle"):
+            self.pc_button.addItem(self.i18n.t(f"mouse.{key}"), key)
+        self.pc_button.setCurrentIndex(max(0, self.pc_button.findData(pc.get("default_button", "left"))))
+
+        self.pc_jitter = QtWidgets.QSpinBox()
+        self.pc_jitter.setRange(0, 10_000)
+        self.pc_jitter.setSuffix(" ms")
+        self.pc_jitter.setValue(int(pc.get("jitter_ms", 0)))
+        self.pc_jitter.setToolTip(self.i18n.t("common.random_tooltip"))
+
+        self.pc_jitter_px = QtWidgets.QSpinBox()
+        self.pc_jitter_px.setRange(0, 200)
+        self.pc_jitter_px.setSuffix(" px")
+        self.pc_jitter_px.setValue(int(pc.get("jitter_px", 0)))
+
+        self.pc_cycles = QtWidgets.QSpinBox()
+        self.pc_cycles.setRange(0, 1_000_000)
+        self.pc_cycles.setSpecialValueText(self.i18n.t("pc.infinite"))
+        self.pc_cycles.setValue(int(pc.get("cycles", 0)))
+
+        bind = pc.get("binding") or {}
+        self.pc_bind_lbl = QtWidgets.QLabel(bind.get("label") or self.i18n.t("settings.bind_not_set"))
+        self.pc_bind_btn = self._btn(self.i18n.t("settings.set_activation_bind"))
+
+        self.pc_status = QtWidgets.QLabel(self.i18n.t("ac.status_idle"))
+        self.pc_start_btn = self._btn(self.i18n.t("ac.start"))
+        self.pc_stop_btn = self._btn(self.i18n.t("ac.stop"))
+
+        form.addRow(self.i18n.t("ac.status"), self.pc_status)
+        form.addRow(self.i18n.t("settings.mode"), self.pc_mode)
+        form.addRow(self.i18n.t("pc.default_interval"), self._hbox(self.pc_interval, self.pc_interval_all_btn))
+        form.addRow(self.i18n.t("settings.mouse_button"), self.pc_button)
+        form.addRow(self.i18n.t("common.random_delay"), self.pc_jitter)
+        form.addRow(self.i18n.t("pc.jitter_px"), self.pc_jitter_px)
+        form.addRow(self.i18n.t("pc.cycles"), self.pc_cycles)
+        form.addRow(self.i18n.t("settings.activation_binding"), self._hbox(self.pc_bind_lbl, self.pc_bind_btn))
+        form.addRow("", self._hbox(self.pc_start_btn, self.pc_stop_btn))
+        v.addLayout(form)
+
+        self.pc_table = QtWidgets.QTableWidget()
+        self.pc_table.setColumnCount(6)
+        self.pc_table.setHorizontalHeaderLabels([
+            "#", "X", "Y", self.i18n.t("pc.interval"), self.i18n.t("settings.mouse_button"), self.i18n.t("pc.enabled"),
+        ])
+        self.pc_table.horizontalHeader().setStretchLastSection(True)
+        self.pc_table.verticalHeader().setVisible(False)
+        self.pc_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+        self.pc_table.itemChanged.connect(self._on_pc_item_changed)
+        v.addWidget(self.pc_table, 1)
+
+        self.pc_add_btn.clicked.connect(self._point_add_center)
+        self.pc_add_cursor_btn.clicked.connect(self._point_add_cursor_delayed)
+        self.pc_del_btn.clicked.connect(self._point_delete_selected)
+        self.pc_clear_btn.clicked.connect(self._point_clear)
+        self.pc_show_chk.toggled.connect(self._on_pc_show_toggled)
+        self.pc_interval_all_btn.clicked.connect(self._point_interval_all)
+        self.pc_start_btn.clicked.connect(self._point_start)
+        self.pc_stop_btn.clicked.connect(self._point_stop)
+        self.pc_bind_btn.clicked.connect(self._capture_pc_bind)
+        for sig in (self.pc_mode.currentIndexChanged, self.pc_interval.valueChanged, self.pc_button.currentIndexChanged,
+                    self.pc_jitter.valueChanged, self.pc_jitter_px.valueChanged, self.pc_cycles.valueChanged):
+            sig.connect(lambda *_a: self._persist_point_options())
+
+        self._pc_loading = False
+        self._reload_point_table()
+        return w
+
+    def _persist_point_options(self):
+        pc = self._pc_cfg()
+        pc.update({
+            "mode": self.pc_mode.currentData(),
+            "default_interval_ms": int(self.pc_interval.value()),
+            "default_button": self.pc_button.currentData(),
+            "jitter_ms": int(self.pc_jitter.value()),
+            "jitter_px": int(self.pc_jitter_px.value()),
+            "cycles": int(self.pc_cycles.value()),
+            "show_points": bool(self.pc_show_chk.isChecked()),
+        })
+        self.settings.save()
+
+    def _reload_point_table(self):
+        pts = self._pc_cfg()["points"]
+        self._pc_loading = True
+        try:
+            self.pc_table.setRowCount(len(pts))
+            ro = QtCore.Qt.ItemFlag.ItemIsSelectable | QtCore.Qt.ItemFlag.ItemIsEnabled
+            for r, p in enumerate(pts):
+                num = QtWidgets.QTableWidgetItem(str(r + 1))
+                num.setFlags(ro)
+                num.setForeground(QtGui.QColor(PointOverlayManager.COLORS[r % len(PointOverlayManager.COLORS)]))
+                self.pc_table.setItem(r, 0, num)
+                self.pc_table.setItem(r, 1, QtWidgets.QTableWidgetItem(str(int(p.get("x", 0)))))
+                self.pc_table.setItem(r, 2, QtWidgets.QTableWidgetItem(str(int(p.get("y", 0)))))
+                self.pc_table.setItem(r, 3, QtWidgets.QTableWidgetItem(str(int(p.get("interval_ms", 100)))))
+                combo = self.pc_table.cellWidget(r, 4)
+                if not isinstance(combo, QtWidgets.QComboBox):
+                    combo = QtWidgets.QComboBox()
+                    for key in ("left", "right", "middle"):
+                        combo.addItem(self.i18n.t(f"mouse.{key}"), key)
+                    combo.currentIndexChanged.connect(lambda _i, row=r, cb=combo: self._on_pc_button_changed(row, cb))
+                    self.pc_table.setCellWidget(r, 4, combo)
+                combo.blockSignals(True)
+                combo.setCurrentIndex(max(0, combo.findData(p.get("button", "left"))))
+                combo.blockSignals(False)
+                en = QtWidgets.QTableWidgetItem()
+                en.setFlags(ro | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+                en.setCheckState(QtCore.Qt.CheckState.Checked if p.get("enabled", True) else QtCore.Qt.CheckState.Unchecked)
+                self.pc_table.setItem(r, 5, en)
+        finally:
+            self._pc_loading = False
+        self.point_overlays.set_visible(self.pc_show_chk.isChecked(), pts)
+
+    def _on_pc_item_changed(self, item: QtWidgets.QTableWidgetItem):
+        if self._pc_loading:
+            return
+        pts = self._pc_cfg()["points"]
+        r, c = item.row(), item.column()
+        if not (0 <= r < len(pts)):
+            return
+        if c == 5:
+            pts[r]["enabled"] = item.checkState() == QtCore.Qt.CheckState.Checked
+        elif c in (1, 2, 3):
+            key = {1: "x", 2: "y", 3: "interval_ms"}[c]
+            try:
+                val = int(float(item.text().replace("ms", "").strip()))
+                if key == "interval_ms":
+                    val = max(1, val)
+                pts[r][key] = val
+            except ValueError:
+                pass
+        self.settings.save()
+        self._reload_point_table()
+
+    def _on_pc_button_changed(self, row: int, combo: QtWidgets.QComboBox):
+        pts = self._pc_cfg()["points"]
+        if 0 <= row < len(pts):
+            pts[row]["button"] = combo.currentData()
+            self.settings.save()
+
+    def _on_point_marker_moved(self, index: int, x: int, y: int):
+        pts = self._pc_cfg()["points"]
+        if 0 <= index < len(pts):
+            pts[index]["x"], pts[index]["y"] = x, y
+            self.settings.save()
+            self._reload_point_table()
+
+    def _point_add(self, x: int, y: int):
+        pts = self._pc_cfg()["points"]
+        pts.append({
+            "x": int(x), "y": int(y),
+            "interval_ms": int(self.pc_interval.value()),
+            "button": self.pc_button.currentData(),
+            "enabled": True,
+        })
+        self.settings.save()
+        if not self.pc_show_chk.isChecked():
+            self.pc_show_chk.setChecked(True)
+        self._reload_point_table()
+
+    def _point_add_center(self):
+        from ui.point_overlay import logical_to_physical
+        screen = QtGui.QGuiApplication.screenAt(self.geometry().center()) or QtGui.QGuiApplication.primaryScreen()
+        c = screen.availableGeometry().center()
+        n = len(self._pc_cfg()["points"])
+        off = QtCore.QPoint((n % 5) * 60 - 120, (n // 5 % 4) * 60 - 60)
+        p = logical_to_physical(c + off)
+        self._point_add(p.x(), p.y())
+
+    def _point_add_cursor_delayed(self):
+        self.statusBar().showMessage(self.i18n.t("pc.add_cursor_wait"), 3000)
+
+        def grab():
+            from pynput.mouse import Controller
+            x, y = Controller().position
+            self._point_add(int(x), int(y))
+        QtCore.QTimer.singleShot(3000, grab)
+
+    def _point_delete_index(self, index: int):
+        if self.point_clicker.is_running:
+            return
+        pts = self._pc_cfg()["points"]
+        if 0 <= index < len(pts):
+            pts.pop(index)
+            self.settings.save()
+            self._reload_point_table()
+
+    def _point_delete_selected(self):
+        rows = sorted({i.row() for i in self.pc_table.selectionModel().selectedRows()}, reverse=True)
+        if not rows and self.pc_table.currentRow() >= 0:
+            rows = [self.pc_table.currentRow()]
+        pts = self._pc_cfg()["points"]
+        for r in rows:
+            if 0 <= r < len(pts):
+                pts.pop(r)
+        self.settings.save()
+        self._reload_point_table()
+
+    def _point_clear(self):
+        self._point_stop()
+        self._pc_cfg()["points"] = []
+        self.settings.save()
+        self._reload_point_table()
+
+    def _point_interval_all(self):
+        for p in self._pc_cfg()["points"]:
+            p["interval_ms"] = int(self.pc_interval.value())
+        self.settings.save()
+        self._reload_point_table()
+
+    def _on_pc_show_toggled(self, on: bool):
+        self._persist_point_options()
+        self.point_overlays.set_visible(on, self._pc_cfg()["points"])
+
+    def _point_start(self):
+        pts = [p for p in self._pc_cfg()["points"] if p.get("enabled", True)]
+        if not pts:
+            self.statusBar().showMessage(self.i18n.t("pc.no_points"), 3000)
+            return
+        cycles = int(self.pc_cycles.value()) if self.pc_mode.currentData() == "sequence" else 0
+        self.point_clicker.configure(
+            pts, mode=self.pc_mode.currentData(), jitter_ms=int(self.pc_jitter.value()),
+            jitter_px=int(self.pc_jitter_px.value()), cycles=cycles or None,
+        )
+        self.point_overlays.set_running(True)
+        self.point_clicker.start()
+        self.pc_status.setText(self.i18n.t("ac.status_running"))
+
+    def _point_stop(self):
+        self.point_clicker.stop()
+        if QtCore.QThread.currentThread() is QtWidgets.QApplication.instance().thread():
+            self._on_point_clicker_finished()
+        else:
+            self._uiCall.emit(self._on_point_clicker_finished)
+
+    def _on_point_clicker_finished(self):
+        if self.point_clicker.is_running:
+            return
+        self.point_overlays.set_running(False)
+        self.pc_status.setText(self.i18n.t("ac.status_idle"))
+
+    def _toggle_point_clicker(self):
+        if self.point_clicker.is_running:
+            self._point_stop()
+        else:
+            self._point_start()
+
+    def _capture_pc_bind(self):
+        self.pc_bind_btn.setText(self.i18n.t("settings.listening"))
+        self.pc_bind_btn.setEnabled(False)
+        self.input_mgr.capture_next(lambda b: self._uiCall.emit(lambda: self._on_pc_bind_captured(b)))
+
+    def _on_pc_bind_captured(self, binding: Binding):
+        self._pc_cfg()["binding"] = binding.to_dict()
+        self.settings.save()
+        self.pc_bind_btn.setText(self.i18n.t("settings.set_activation_bind"))
+        self.pc_bind_btn.setEnabled(True)
+        self.pc_bind_lbl.setText(binding.label)
+        self._register_bindings()
+
+    # ---------- Sistem Tepsisi ----------
+    def _setup_tray(self):
+        self.tray = None
+        if not QtWidgets.QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        icon = self._app_icon if not self._app_icon.isNull() else self.windowIcon()
+        self.tray = QtWidgets.QSystemTrayIcon(icon, self)
+        self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION}")
+        menu = QtWidgets.QMenu(self)
+        self._tray_show_act = menu.addAction(self.i18n.t("tray.show"), self._restore_from_tray)
+        menu.addSeparator()
+        self._tray_panic_act = menu.addAction(self.i18n.t("menu.panic_stop"), self._panic_stop)
+        menu.addSeparator()
+        self._tray_quit_act = menu.addAction(self.i18n.t("tray.quit"), self._quit_app)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+
+    def _tray_cfg(self) -> dict:
+        return self.settings.data.get("tray", {}) or {}
+
+    def _on_tray_activated(self, reason):
+        if reason in (QtWidgets.QSystemTrayIcon.ActivationReason.Trigger,
+                      QtWidgets.QSystemTrayIcon.ActivationReason.DoubleClick):
+            if self.isVisible() and not self.isMinimized():
+                self._hide_to_tray()
+            else:
+                self._restore_from_tray()
+
+    def _hide_to_tray(self):
+        if not self.tray:
+            self.showMinimized()
+            return
+        self.hide()
+        if not self._tray_hint_shown:
+            self._tray_hint_shown = True
+            self.tray.showMessage(APP_NAME, self.i18n.t("tray.hint"), self._app_icon, 2500)
+
+    def _restore_from_tray(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _quit_app(self):
+        self._really_quit = True
+        self.close()
+
+    def changeEvent(self, e: QtCore.QEvent):
+        if (e.type() == QtCore.QEvent.Type.WindowStateChange and self.isMinimized()
+                and self.tray and self._tray_cfg().get("minimize_to_tray", False)):
+            QtCore.QTimer.singleShot(0, self._hide_to_tray)
+        super().changeEvent(e)
+
+    # ---------- Yedekleme ----------
+    def _after_settings_restore(self):
+        self._point_stop()
+        self.settings.load()
+        self.i18n.set_language(self.settings.data.get("language", "tr"))
+        self._apply_theme()
+        self.macro_manager.reload_from_settings()
+        self.text_macro_manager.load_from_settings()
+        self._register_bindings()
+        self._load_from_settings()
+        self.profile_list.clear()
+        self.profile_list.addItems(self.profile_manager.list_profiles())
+        self.statusBar().showMessage(self.i18n.t("backup.restore_ok"), 4000)
+
     # ---------- Recorder / Replayer ----------
     def _on_rec_start(self):
         if self.recorder.is_recording:
@@ -1443,7 +2071,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if not events:
                 self.statusBar().showMessage(self.i18n.t("rec.no_keyboard_events"), 3000)
                 return
-        count = int(self.repeats.value())
+        count = None if self.rec_infinite_chk.isChecked() else int(self.repeats.value())
         panic = None
         rc = self.settings.data.get("recorder", {})
         if rc.get("hk_panic"):
@@ -1451,12 +2079,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 panic = Binding.from_dict(rc["hk_panic"])
             except Exception:
                 panic = None
+        speed = max(1, int(self.speed_spin.value())) / 100.0
+        if speed != 1.0:
+            events = [{**ev, "t": float(ev.get("t", 0) or 0) / speed} for ev in events]
         self.replayer.stop()
-        self.replayer.play(events, repeat=count, panic_binding=panic, input_manager=self.input_mgr)
+        self.replayer.play(events, repeat=count, panic_binding=panic, input_manager=self.input_mgr,
+                          jitter_ms=int(self.rec_jitter.value()))
 
     def _panic_stop(self):
         for fn in [self.autoclicker.stop, self.recorder.stop_recording, self.replayer.stop, 
-                   self.macro_manager.stop_all, self.text_macro_manager.stop_all]:
+                   self.macro_manager.stop_all, self.text_macro_manager.stop_all, self._point_stop]:
             try: fn()
             except Exception: pass
         try: self.overlay.hide_overlay()
@@ -1497,40 +2129,75 @@ class MainWindow(QtWidgets.QMainWindow):
             self.profile_list.addItems(self.profile_manager.list_profiles())
             self.statusBar().showMessage(self.i18n.t("profile.deleted"), 2000)
 
+    MACRO_FILE_FILTERS = "TaxClicker JSON (*.json);;Macro Recorder (*.mcr)"
+
     def _prof_export(self):
+        # Seçili profil varsa onu, yoksa ekrandaki mevcut kaydı dışa aktar
         it = self.profile_list.currentItem()
-        if not it: return
-        fn, _ = QtWidgets.QFileDialog.getSaveFileName(
+        if it:
+            events = self.profile_manager.load_profile(it.text()) or []
+            base_name = it.text()
+        else:
+            events = self._current_events()
+            base_name = "macro"
+        if not events:
+            self.statusBar().showMessage(self.i18n.t("profile.no_events"), 3000)
+            return
+        fn, chosen = QtWidgets.QFileDialog.getSaveFileName(
             self,
             self.i18n.t("profile.export_title"),
-            f"{it.text()}.json",
-            "JSON (*.json)"
+            f"{base_name}.json",
+            self.MACRO_FILE_FILTERS,
         )
-        if fn:
-            from pathlib import Path
-            ok = self.profile_manager.export_profile(it.text(), Path(fn))
-            self.statusBar().showMessage(
-                self.i18n.t("profile.export_ok") if ok else self.i18n.t("profile.export_failed"),
-                3000,
-            )
+        if not fn:
+            return
+        from pathlib import Path
+        path = Path(fn)
+        if "mcr" in (chosen or "") and path.suffix.lower() != ".mcr":
+            path = path.with_suffix(".mcr")
+        elif not path.suffix:
+            path = path.with_suffix(".json")
+        try:
+            macro_io.export_file(path, events)
+            ok = True
+        except Exception as e:
+            print("Export error:", e)
+            ok = False
+        self.statusBar().showMessage(
+            self.i18n.t("profile.export_ok") if ok else self.i18n.t("profile.export_failed"),
+            3000,
+        )
 
     def _prof_import(self):
         fn, _ = QtWidgets.QFileDialog.getOpenFileName(
             self,
             self.i18n.t("profile.import_title"),
             "",
-            "JSON (*.json)"
+            "Macro (*.json *.mcr *.txt);;" + self.MACRO_FILE_FILTERS + ";;* (*.*)",
         )
-        if fn:
-            from pathlib import Path
-            ok = self.profile_manager.import_profile(Path(fn))
-            if ok:
-                self.profile_list.clear()
-                self.profile_list.addItems(self.profile_manager.list_profiles())
-            self.statusBar().showMessage(
-                self.i18n.t("profile.import_ok") if ok else self.i18n.t("profile.import_failed"),
-                3000,
-            )
+        if not fn:
+            return
+        from pathlib import Path
+        path = Path(fn)
+        try:
+            events, skipped = macro_io.import_file(path)
+        except Exception as e:
+            print("Import error:", e)
+            self.statusBar().showMessage(self.i18n.t("profile.import_failed"), 3000)
+            return
+        name = path.stem
+        self.profile_manager.save_profile(name, events)
+        self.profile_list.clear()
+        self.profile_list.addItems(self.profile_manager.list_profiles())
+        matches = self.profile_list.findItems(name, QtCore.Qt.MatchFlag.MatchExactly)
+        if matches:
+            self.profile_list.setCurrentItem(matches[0])
+        self.recorder.events = events
+        self.event_table.load_events(events)
+        msg = self.i18n.t("profile.import_ok") + f" ({len(events)})"
+        if skipped:
+            msg += " - " + self.i18n.t("profile.import_skipped").format(n=skipped)
+        self.statusBar().showMessage(msg, 5000)
 
     # ---------- Macros ----------
     def _reload_macro_table(self):
@@ -1704,15 +2371,31 @@ class MainWindow(QtWidgets.QMainWindow):
         rc = s.get("recorder", {})
         self.repeats.setValue(int(rc.get("repeat_count", 1)))
         self.rec_ignore_mouse_chk.setChecked(not bool(rc.get("record_mouse", True)))
+        self.rec_infinite_chk.setChecked(bool(rc.get("infinite", False)))
+        self.rec_jitter.setValue(int(rc.get("random_ms", 0)))
+        self.ac_jitter.setValue(int(ac.get("jitter_ms", 0)))
+        pcb = (s.get("point_clicker") or {}).get("binding") or {}
+        self.pc_bind_lbl.setText(pcb.get("label") or self.i18n.t("settings.bind_not_set"))
+        self._reload_point_table()
         self._reload_macro_table()
         self._reload_text_macro_table()
 
     def closeEvent(self, e: QtGui.QCloseEvent):
+        if not self._really_quit and self.tray and self._tray_cfg().get("close_to_tray", False):
+            e.ignore()
+            self._hide_to_tray()
+            return
+        try: self.point_overlays.close_all()
+        except Exception: pass
+        try:
+            if self.tray: self.tray.hide()
+        except Exception: pass
         try: self._panic_stop()
         except Exception: pass
         try: self.input_mgr.shutdown()
         except Exception: pass
         e.accept()
+        QtCore.QTimer.singleShot(0, QtWidgets.QApplication.instance().quit)
 
 
 # ==============================================================
@@ -1721,6 +2404,8 @@ class MainWindow(QtWidgets.QMainWindow):
 def main():
     set_windows_app_user_model_id(APP_USER_MODEL_ID)
     app = QtWidgets.QApplication(sys.argv)
+    # Tepsiye küçültülünce / diyalog kapanınca uygulama kendiliğinden kapanmasın
+    app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("Taxperia")
     app.setApplicationDisplayName(APP_NAME)

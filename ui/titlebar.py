@@ -26,7 +26,11 @@ class CaptionButton(QtWidgets.QAbstractButton):
                 bg = QtGui.QColor(255, 255, 255, 34 if pressed else 20)
             painter.fillRect(self.rect(), bg)
 
-        color = QtGui.QColor("#ffffff" if self._icon_name == "close" and hovered else "#d7dce1")
+        if self._icon_name == "close" and hovered:
+            color = QtGui.QColor("#ffffff")
+        else:
+            # Temadan gelen yazı rengi (açık temada da görünür kalsın)
+            color = self.palette().color(QtGui.QPalette.ColorRole.WindowText)
         pen = QtGui.QPen(color, 1.65)
         pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
@@ -164,3 +168,51 @@ class TitleBar(QtWidgets.QWidget):
         if e.button() == QtCore.Qt.MouseButton.LeftButton:
             self._toggle_max_restore()
         super().mouseDoubleClickEvent(e)
+
+
+class DialogTitleBar(QtWidgets.QWidget):
+    """Compact custom title bar for frameless dialogs (title + custom X button)."""
+    HEIGHT = TitleBar.HEIGHT
+
+    def __init__(self, dialog: QtWidgets.QWidget, title: str, close_tooltip: str = "Kapat"):
+        super().__init__(dialog)
+        self._dialog = dialog
+        self._drag_pos = None
+        self._orig = None
+        self.setObjectName("dialogTitleBar")
+        self.setFixedHeight(self.HEIGHT)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground, True)
+
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(12, 0, 0, 0)
+        lay.setSpacing(6)
+
+        self.title_label = QtWidgets.QLabel(title)
+        font = self.title_label.font()
+        font.setBold(True)
+        self.title_label.setFont(font)
+        self.title_label.setStyleSheet("QLabel{background:transparent;}")
+        lay.addWidget(self.title_label)
+        lay.addStretch()
+
+        self.btn_close = CaptionButton("close", close_tooltip, self)
+        self.btn_close.clicked.connect(dialog.reject if hasattr(dialog, "reject") else dialog.close)
+        lay.addWidget(self.btn_close)
+
+    def set_title(self, title: str):
+        self.title_label.setText(title)
+
+    def mousePressEvent(self, e: QtGui.QMouseEvent):
+        if e.button() == QtCore.Qt.MouseButton.LeftButton:
+            self._drag_pos = e.globalPosition().toPoint()
+            self._orig = self._dialog.frameGeometry().topLeft()
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e: QtGui.QMouseEvent):
+        if self._drag_pos is not None:
+            self._dialog.move(self._orig + (e.globalPosition().toPoint() - self._drag_pos))
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e: QtGui.QMouseEvent):
+        self._drag_pos = None
+        super().mouseReleaseEvent(e)

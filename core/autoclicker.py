@@ -1,3 +1,4 @@
+import random
 import threading
 import time
 from typing import Optional
@@ -30,6 +31,7 @@ class AutoClicker:
         self.mode = "toggle"
         self.click_behavior = "repeat"
         self.target_window = None  # Hedef pencere adı (None = masaüstü)
+        self.jitter_ms = 0  # her aralığa ±rastgele ms
         self.mouse = MouseController()
 
     def configure(
@@ -40,6 +42,7 @@ class AutoClicker:
         mode: str,
         target_window: Optional[str] = None,
         click_behavior: str = "repeat",
+        jitter_ms: int = 0,
     ):
         with self._lock:
             self.unlimited = unlimited
@@ -48,6 +51,7 @@ class AutoClicker:
             self.mode = mode
             self.click_behavior = click_behavior if click_behavior in {"repeat", "hold"} else "repeat"
             self.target_window = target_window
+            self.jitter_ms = max(0, int(jitter_ms or 0))
 
     def start(self):
         if self.is_running:
@@ -112,7 +116,8 @@ class AutoClicker:
                         if self._is_target_window_active():
                             self.mouse.press(btn)
                             self.mouse.release(btn)
-                        next_t += interval
+                        j = self.jitter_ms / 1000.0
+                        next_t += max(0.001, interval + (random.uniform(-j, j) if j else 0.0))
                     else:
                         time.sleep(min(0.001, next_t - now))
         finally:
