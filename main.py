@@ -1312,8 +1312,8 @@ class MainWindow(QtWidgets.QMainWindow):
         v.addLayout(ctrl)
         v.addWidget(self.rec_status)
         v.addLayout(edit_row)
-        v.addWidget(self.event_table)
-        v.addWidget(self.profile_box)
+        v.addWidget(self.event_table, 3)
+        v.addWidget(self.profile_box, 1)
         return w
 
     def _persist_recorder_options(self):
@@ -1750,6 +1750,8 @@ class MainWindow(QtWidgets.QMainWindow):
         ])
         self.pc_table.horizontalHeader().setStretchLastSection(True)
         self.pc_table.verticalHeader().setVisible(False)
+        self.pc_table.setColumnWidth(0, 50)
+        self.pc_table.setColumnWidth(4, 130)
         self.pc_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self.pc_table.itemChanged.connect(self._on_pc_item_changed)
         v.addWidget(self.pc_table, 1)
